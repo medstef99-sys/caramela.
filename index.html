@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <title>صدى الألحان | النسخة النهائية المصلحة</title>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <style>
+        body { margin: 0; background: #000; color: #0ff; font-family: 'Courier New', sans-serif; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 100vh; touch-action: none; }
+        #game-wrapper { position: relative; width: 900px; height: 550px; max-width: 100vw; max-height: 100vh; background: #000; }
+        canvas { width: 100%; height: 100%; display: block; background: #000; }
+
+        .hud { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; z-index: 5; }
+        .stat-box { background: rgba(0,20,20,0.8); padding: 5px 12px; border: 1px solid #0ff; font-size: 14px; border-radius: 4px; }
+        #noise-bar-container { width: 80px; height: 6px; background: #111; margin-top: 5px; border-radius: 3px; }
+        #noise-bar { width: 0%; height: 100%; background: #0ff; }
+
+        #joystick-zone { position: absolute; bottom: 20px; left: 20px; width: 150px; height: 150px; background: rgba(255,255,255,0.05); border-radius: 50%; z-index: 10; touch-action: none; border: 1px solid rgba(0,255,255,0.2); }
+        #joystick-knob { position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; background: #0ff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 15px #0ff; pointer-events: none; }
+
+        #overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 20; }
+        button { background: transparent; border: 2px solid #0ff; color: #0ff; padding: 15px 40px; cursor: pointer; font-size: 1.2rem; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <div class="hud">
+        <div>
+            <div class="stat-box" id="level-ui">المرحلة: 1</div>
+            <div id="noise-bar-container"><div id="noise-bar"></div></div>
+        </div>
+        <div class="stat-box" id="timer-ui">00:00</div>
+        <div class="stat-box" id="shard-ui">0/7</div>
+    </div>
+
+    <canvas id="gameCanvas" width="900" height="550"></canvas>
+
+    <div id="joystick-zone">
+        <div id="joystick-knob"></div>
+    </div>
+
+    <div id="overlay">
+        <h1 id="status-title">صدى الألحان</h1>
+        <p id="status-msg">تحرك بهدوء لتجد الألحان الضائعة</p>
+        <button id="action-btn" onclick="startGame()">ابدأ اللعب الآن</button>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const knob = document.getElementById('joystick-knob');
+const noiseBar = document.getElementById('noise-bar');
+const overlay = document.getElementById('overlay');
+
+let currentLevelIndex = 0, collectedShards = 0, gameActive = false, startTime = 0;
+let player = { x: 50, y: 50, size: 10, speed: 4, vx: 0, vy: 0 };
+let activeMonsters = [], activeWalls = [], ripples = [], noiseLevel = 0;
+
+const levels = [
+    { walls: [{x: 300, y: 0, w: 20, h: 400}, {x: 600, y: 150, w: 20, h: 400}], monsters: [{x: 450, y: 100, speed: 1.2}], shard: {x: 850, y: 450} },
+    { walls: [{x: 200, y: 0, w: 20, h: 300}, {x: 400, y: 250, w: 20, h: 300}, {x: 600, y: 0, w: 20, h: 300}], monsters: [{x: 300, y: 500, speed: 1.5}, {x: 700, y: 50, speed: 1.8}], shard: {x: 800, y: 50} },
+    { walls: [{x: 100, y: 100, w: 600, h: 20}, {x: 200, y: 300, w: 600, h: 20}], monsters: [{x: 50, y: 500, speed: 2}, {x: 850, y: 50, speed: 2.2}, {x: 450, y: 250, speed: 1.5}], shard: {x: 450, y: 50} },
+    { walls: [{x: 150, y: 0, w: 20, h: 450}, {x: 300, y: 100, w: 20, h: 450}, {x: 450, y: 0, w: 20, h: 450}, {x: 600, y: 100, w: 20, h: 450}], monsters: [{x: 220, y: 50, speed: 2.5}, {x: 520, y: 500, speed: 2.5}], shard: {x: 850, y: 275} },
+    { walls: [], monsters: [{x: 100, y: 100, speed: 3}, {x: 800, y: 100, speed: 3}, {x: 100, y: 450, speed: 3}, {x: 800, y: 450, speed: 3}], shard: {x: 450, y: 275} },
+    { walls: [{x: 0, y: 265, w: 400, h: 20}, {x: 500, y: 265, w: 400, h: 20}], monsters: [{x: 450, y: 50, speed: 2}, {x: 450, y: 500, speed: 2}], shard: {x: 850, y: 500} },
+    { walls: [{x: 0, y: 265, w: 900, h: 20}, {x: 440, y: 0, w: 20, h: 550}], monsters: [{x: 50, y: 50, speed: 2.5}, {x: 850, y: 50, speed: 2.5}, {x: 50, y: 500, speed: 2.5}, {x: 850, y: 500, speed: 2.5}], shard: {x: 450, y: 275} }
+];
+
+function startGame() {
+    overlay.style.display = 'none';
+    if (!gameRunning) {
+        startTime = Date.now();
+        gameRunning = true;
+    }
+    initLevel(currentLevelIndex);
+    loop(); // بدء دورة الرسم
+}
+
+let gameRunning = false;
+
+function initLevel(index) {
+    const lvl = levels[index];
+    currentLevelIndex = index;
+    
+    // إحداثيات البداية
+    if (index === 5) { player.x = 450; player.y = 275; }
+    else if (index === 6) { player.x = 100; player.y = 100; }
+    else { player.x = 50; player.y = 50; }
+    
+    activeWalls = lvl.walls;
+    activeMonsters = lvl.monsters.map(m => ({...m, curX: m.x, curY: m.y, alert: false}));
+    activeShard = {...lvl.shard};
+    
+    document.getElementById('level-ui').innerText = `المرحلة: ${index + 1}`;
+    document.getElementById('shard-ui').innerText = `${collectedShards}/7`;
+    gameActive = true;
+    ripples = [];
+}
+
+// تحكم الأنالوج المطور
+const joystickZone = document.getElementById('joystick-zone');
+joystickZone.addEventListener('touchstart', handleTouch);
+joystickZone.addEventListener('touchmove', handleTouch);
+joystickZone.addEventListener('touchend', () => {
+    player.vx = 0; player.vy = 0;
+    knob.style.top = '50%'; knob.style.left = '50%';
+});
+
+function handleTouch(e) {
+    e.preventDefault();
+    const touch = e.touches[0];
+    const rect = joystickZone.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const dx = touch.clientX - centerX;
+    const dy = touch.clientY - centerY;
+    const dist = Math.min(Math.hypot(dx, dy), 60);
+    const angle = Math.atan2(dy, dx);
+
+    knob.style.left = `calc(50% + ${Math.cos(angle) * dist}px)`;
+    knob.style.top = `calc(50% + ${Math.sin(angle) * dist}px)`;
+
+    player.vx = Math.cos(angle) * (dist / 60) * player.speed;
+    player.vy = Math.sin(angle) * (dist / 60) * player.speed;
+}
+
+function update() {
+    if (!gameActive) return;
+
+    let nx = player.x + player.vx, ny = player.y + player.vy;
+    
+    // التصادم مع الجدران
+    const hit = activeWalls.some(w => nx+player.size > w.x && nx-player.size < w.x+w.w && ny+player.size > w.y && ny-player.size < w.y+w.h);
+    if (!hit && nx > 0 && nx < 900 && ny > 0 && ny < 550) {
+        player.x = nx; player.y = ny;
+    }
+
+    // الضجيج
+    if (Math.abs(player.vx) > 0.1 || Math.abs(player.vy) > 0.1) {
+        noiseLevel = Math.min(100, noiseLevel + 1.5);
+        if (Math.random() > 0.9) ripples.push({x: player.x, y: player.y, r: 0, o: 1});
+    } else { noiseLevel = Math.max(0, noiseLevel - 1.5); }
+    noiseBar.style.width = noiseLevel + '%';
+
+    // الوحوش
+    activeMonsters.forEach(m => {
+        if(noiseLevel > 30) { m.targetX = player.x; m.targetY = player.y; m.alert = true; }
+        else { m.alert = false; m.targetX = m.x; m.targetY = m.y; }
+        
+        let dx = m.targetX - m.curX, dy = m.targetY - m.curY, d = Math.hypot(dx, dy);
+        if(d > 2) { 
+            let s = m.alert ? m.speed * 1.3 : m.speed * 0.3;
+            m.curX += (dx/d)*s; m.curY += (dy/d)*s; 
+        }
+        if(Math.hypot(m.curX - player.x, m.curY - player.y) < 15) resetLevel();
+    });
+
+    ripples.forEach((rp, i) => { rp.r += 3; rp.o -= 0.02; if(rp.o <= 0) ripples.splice(i, 1); });
+    if(Math.hypot(player.x - activeShard.x, player.y - activeShard.y) < 20) winLevel();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, 900, 550);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 900, 550);
+
+    // رسم الصدى
+    ripples.forEach(rp => {
+        ctx.beginPath(); ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI*2);
+        ctx.strokeStyle = `rgba(0,255,255,${rp.o})`; ctx.lineWidth = 2; ctx.stroke();
+    });
+
+    // رسم الجدران (تظهر فقط عند الصدى)
+    activeWalls.forEach(w => {
+        let alpha = 0; ripples.forEach(rp => {
+            let dX = Math.max(w.x, Math.min(rp.x, w.x+w.w)), dY = Math.max(w.y, Math.min(rp.y, w.y+w.h));
+            if(Math.hypot(rp.x-dX, rp.y-dY) < rp.r) alpha = Math.max(alpha, rp.o);
+        });
+        if(alpha > 0) {
+            ctx.fillStyle = `rgba(0,255,255,${alpha * 0.3})`; ctx.fillRect(w.x, w.y, w.w, w.h);
+            ctx.strokeStyle = `rgba(0,255,255,${alpha})`; ctx.strokeRect(w.x, w.y, w.w, w.h);
+        }
+    });
+
+    // رسم الوحوش (النقاط الحمراء)
+    activeMonsters.forEach(m => {
+        let alpha = 0; ripples.forEach(rp => { if(Math.hypot(rp.x-m.curX, rp.y-m.curY) < rp.r) alpha = Math.max(alpha, rp.o); });
+        if(alpha > 0 || m.alert || currentLevelIndex === 6) {
+            ctx.fillStyle = m.alert ? '#f00' : `rgba(255,0,0,${alpha})`;
+            ctx.beginPath(); ctx.arc(m.curX, m.curY, 12, 0, Math.PI*2); ctx.fill();
+        }
+    });
+
+    // رسم الشظية (البنفسجية)
+    ctx.fillStyle = '#f0f'; ctx.shadowBlur = 15; ctx.shadowColor = '#f0f';
+    ctx.beginPath(); ctx.arc(activeShard.x, activeShard.y, 12, 0, Math.PI*2); ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // رسم اللاعب (الكرة الزرقاء)
+    ctx.fillStyle = '#0ff'; ctx.beginPath(); ctx.arc(player.x, player.y, player.size, 0, Math.PI*2); ctx.fill();
+}
+
+function resetLevel() { gameActive = false; overlay.style.display = 'flex'; document.getElementById('status-title').innerText = "ساد الصمت"; }
+function winLevel() {
+    gameActive = false; collectedShards++;
+    if(currentLevelIndex === 6) {
+        document.getElementById('status-title').innerText = "عاد النور!";
+        document.getElementById('action-btn').innerText = "لعب من جديد";
+        document.getElementById('action-btn').onclick = () => location.reload();
+    } else {
+        document.getElementById('status-title').innerText = "تم إيجاد اللحن!";
+        document.getElementById('action-btn').innerText = "المرحلة التالية";
+    }
+    overlay.style.display = 'flex';
+}
+
+function loop() {
+    update();
+    draw();
+    if(gameRunning) requestAnimationFrame(loop);
+}
+
+// تحديث الوقت
+setInterval(() => {
+    if(gameActive) {
+        let t = Math.floor((Date.now() - startTime) / 1000);
+        document.getElementById('timer-ui').innerText = Math.floor(t/60).toString().padStart(2,'0') + ":" + (t%60).toString().padStart(2,'0');
+    }
+}, 1000);
+
+</script>
+</body>
+</html>
